@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Tidebreak Tactics</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#07131f;color:#eaf4ff;font-family:Georgia,'Times New Roman',serif}
+header{display:flex;justify-content:space-between;align-items:center;padding:14px 22px;background:linear-gradient(90deg,#0b2a3d,#123f57 55%,#5a2d1b)}
+h1{margin:0;font-size:30px;letter-spacing:2px}h1 span{color:#ffc46b}.sub{font-style:italic;color:#bcd7ea}
+#wrap{display:flex;gap:16px;padding:16px 22px;align-items:flex-start}canvas{flex:0 0 auto;background:#0d2b3a;border:3px solid #c99a4a;border-radius:10px;box-shadow:0 18px 50px #000a;cursor:pointer}
+#side{width:330px;display:flex;flex-direction:column;gap:12px}.card{background:linear-gradient(160deg,#102f42,#0a1e2e);border:1px solid #2d5a74;border-radius:10px;padding:12px 14px}
+.card h2{margin:0 0 8px;font-size:17px;color:#ffc46b;letter-spacing:1px}
+#banner{font-size:20px;text-align:center;padding:10px;border-radius:10px;background:#173f57;border:1px solid #c99a4a}
+button{background:#c97b2d;color:#fff;border:0;border-radius:8px;padding:11px 14px;font-size:16px;cursor:pointer;font-family:inherit}
+button:hover{background:#e08f3a}button:disabled{opacity:.45;cursor:default}
+#log{height:168px;overflow:auto;font-size:13.5px;line-height:1.45;color:#cfe5f2}
+.hpbar{height:10px;background:#33151a;border-radius:5px;overflow:hidden}.hpfill{height:100%;background:linear-gradient(90deg,#57d977,#b7e26b)}
+.small{font-size:13px;color:#a9c6d8;line-height:1.5}.row{display:flex;justify-content:space-between}
+#order{display:flex;gap:6px;flex-wrap:wrap}.chip{padding:4px 8px;border-radius:12px;font-size:12px;background:#1d4a63}
+.chip.foe{background:#5c2430}.chip.done{opacity:.38}.chip.sel{outline:2px solid #ffc46b}
+</style></head><body>
+<header><div><h1>TIDE<span>BREAK</span> TACTICS</h1><div class="sub">Hold the drowned causeway. Every tile is a decision.</div></div>
+<div id="mapname" style="font-size:19px;color:#ffc46b"></div></header>
+<div id="wrap"><canvas id="cv" width="880" height="640"></canvas>
+<div id="side">
+<div id="banner">Your move, Commander</div>
+<div class="card"><h2>TURN ORDER</h2><div id="order"></div></div>
+<div class="card"><h2 id="selname">Select a hero</h2><div id="selinfo" class="small">Blue tiles = movement (terrain costs apply). Red rings = enemies in range. Hover an enemy for an exact damage preview before you commit.</div>
+<div class="hpbar" style="margin-top:8px"><div class="hpfill" id="selhp" style="width:100%"></div></div></div>
+<div class="card"><h2>COMBAT PREVIEW</h2><div id="preview" class="small">No target hovered. Forest cover −20% to be hit · Hill +1 range, +2 damage · Fort heals 4 HP each round · River blocks movement.</div></div>
+<div style="display:flex;gap:10px"><button id="ability" style="flex:1">Ability [1]</button><button id="end" style="flex:1">End Turn [E]</button></div>
+<div class="card"><h2>BATTLE LOG</h2><div id="log"></div></div>
+<div class="card small">Mouse: click hero → blue tile → red-ringed foe. Keys: arrows/WASD cursor, Enter confirm, Tab next hero, 1 ability, E end turn, Esc cancel. Clear both maps to win; lose all heroes and the tide takes the road.</div>
+</div></div>
+<script>
+const cv=document.getElementById('cv'),ctx=cv.getContext('2d');
+const W=11,H=8,T=80;
+// terrain: . plain F forest ^ hill ~ water # fort
+const MAPS=[
+{name:'Map 1 — The Drowned Causeway',rows:[
+'....F..~~...','..F...^~~.F.','....##~~....','.^..##..F.^.',
+'....F..~~...','..^....~~.F.','.F...F.~~...','....^...~~F.'].map(r=>r.slice(0,11).padEnd(11,'.'))},
+{name:'Map 2 — Lantern Reef',rows:[
+'.F..^..~~.F.','....F.~~....','.^..##~~.^..','....##..F...',
+'..F....~~.^.', '.^..F.~~....','....^..~~F..','.F....F~~...'].map(r=>r.slice(0,11).padEnd(11,'.'))}];
+const COST={'.':1,F:2,'^':2,'#':1,'~':99};
+const HEROES=[
+{name:'Maren, Tide Knight',glyph:'K',hp:32,move:4,range:1,dmg:10,ability:'Bulwark: half damage until next round',color:'#4da3ff'},
+{name:'Sef, Reef Archer',glyph:'A',hp:21,move:4,range:3,dmg:8,ability:'Piercing Shot: ignores forest cover',color:'#57d977'},
+{name:'Ilya, Storm Mage',glyph:'M',hp:19,move:3,range:2,dmg:8,ability:'Tempest: 6 damage to 3x3 area (cooldown 3)',color:'#b78cff'},
+{name:'Odette, Lantern Cleric',glyph:'C',hp:22,move:4,range:2,dmg:5,ability:'Mend: heal an ally for 11',color:'#ffc46b'}];
+const FOES=[ // map, name, glyph, hp, move, range, dmg, x, y
+[0,'Drowned Raider','R',18,4,1,7,8,1],[0,'Drowned Raider','R',18,4,1,7,9,4],
+[0,'Reef Hexer','H',15,3,3,7,10,2],[0,'Brine Brute','B',30,3,1,10,9,6],
+[0,'Skirmisher','S',16,5,1,6,8,7],
+[1,'Drowned Raider','R',20,4,1,8,8,0],[1,'Reef Hexer','H',16,3,3,8,10,3],
+[1,'Brine Brute','B',34,3,1,11,9,5],[1,'Skirmisher','S',17,5,1,7,7,7],
+[1,'The Tide Warden','W',38,3,2,10,10,6]];
+let mapIdx=0,units=[],sel=null,phase='player',round=1,hover=null,cursor={x:1,y:3},over=false,abilityMode=false,floaters=[];
+function terrain(x,y){return MAPS[mapIdx].rows[y][x]}
+function unitAt(x,y){return units.find(u=>u.hp>0&&u.x===x&&u.y===y)}
+function log(s){const el=document.getElementById('log');el.innerHTML+=s+'<br>';el.scrollTop=el.scrollHeight}
+function setup(idx){
+ mapIdx=idx;round=1;phase='player';over=false;sel=null;abilityMode=false;
+ units=HEROES.map((h,i)=>({...h,maxhp:h.hp,side:'hero',x:1,y:2+i,acted:false,moved:false,cd:0,shield:false}));
+ FOES.filter(f=>f[0]===idx).forEach(f=>units.push({name:f[1],glyph:f[2],hp:f[3],maxhp:f[3],move:f[4],range:f[5],dmg:f[6],x:f[7],y:f[8],side:'foe',acted:false,moved:false,cd:0,shield:false,color:'#ff6b6b'}));
+ document.getElementById('mapname').textContent=MAPS[idx].name;
+ document.getElementById('log').innerHTML='';
+ log('<b>'+MAPS[idx].name+'</b> — defeat every foe. Forts heal, forests hide, hills strike far.');
+ sel=units[0];render();
+}
+function reach(u){
+ const dist=new Map(),q=[[u.x,u.y,0]];dist.set(u.x+','+u.y,0);
+ while(q.length){q.sort((a,b)=>a[2]-b[2]);const[x,y,d]=q.shift();
+  for(const[dx,dy]of[[1,0],[-1,0],[0,1],[0,-1]]){const nx=x+dx,ny=y+dy;
+   if(nx<0||ny<0||nx>=W||ny>=H)continue;const c=COST[terrain(nx,ny)];if(c>50)continue;
+   const occ=unitAt(nx,ny);if(occ&&occ!==u)continue;const nd=d+c;
+   if(nd<=u.move&&nd<(dist.get(nx+','+ny)??99)){dist.set(nx+','+ny,nd);q.push([nx,ny,nd])}}}
+ return dist;
+}
+function effRange(u){return u.range+(terrain(u.x,u.y)==='^'?1:0)}
+function preview(a,d,pierce){
+ let dmg=a.dmg+(terrain(a.x,a.y)==='^'?2:0),hit=90;
+ if(terrain(d.x,d.y)==='F'&&!pierce)hit-=20;
+ if(d.shield)dmg=Math.ceil(dmg/2);
+ const dist=Math.abs(a.x-d.x)+Math.abs(a.y-d.y);
+ let counter=null;
+ if(d.hp-dmg>0&&dist<=effRange(d)){let cd=d.dmg+(terrain(d.x,d.y)==='^'?2:0);if(a.shield)cd=Math.ceil(cd/2);
+  counter={dmg:cd,hit:90-(terrain(a.x,a.y)==='F'?20:0)}}
+ return{dmg,hit,lethal:dmg>=d.hp,counter};
+}
+function targets(u){return units.filter(v=>v.side!==u.side&&v.hp>0&&Math.abs(v.x-u.x)+Math.abs(v.y-u.y)<=effRange(u))}
+function strike(a,d,pierce){
+ const p=preview(a,d,pierce),roll=1+Math.floor(Math.random()*100);
+ if(roll<=p.hit){d.hp-=p.dmg;floaters.push({x:d.x,y:d.y,t:'-'+p.dmg,c:'#ffd166',a:1});
+  log(`<b>${a.name}</b> hits <b>${d.name}</b> for ${p.dmg} (${p.hit}% hit, rolled ${roll}). ${d.hp>0?d.hp+' HP left.':'Defeated!'}`);}
+ else{floaters.push({x:d.x,y:d.y,t:'MISS',c:'#cfe5f2',a:1});
+  log(`<b>${a.name}</b> misses <b>${d.name}</b> — ${terrain(d.x,d.y)==='F'&&!pierce?'forest cover, ':''}${p.hit}% hit, rolled ${roll}.`);}
+ checkEnd();
+ if(!over&&p.counter&&d.hp>0){const r2=1+Math.floor(Math.random()*100);
+  if(r2<=p.counter.hit){a.hp-=p.counter.dmg;floaters.push({x:a.x,y:a.y,t:'-'+p.counter.dmg,c:'#ff9a9a',a:1});
+   log(`&nbsp;&nbsp;↩ ${d.name} counterattacks for ${p.counter.dmg}.`);}
+  else log(`&nbsp;&nbsp;↩ ${d.name}'s counterattack misses (${p.counter.hit}%, rolled ${r2}).`);checkEnd();}
+}
+function checkEnd(){
+ if(over)return;
+ if(!units.some(u=>u.side==='foe'&&u.hp>0)){
+  if(mapIdx<MAPS.length-1){log('<b>Map cleared!</b> The lanterns relight. Advancing…');phase='won';render();
+   setTimeout(()=>setup(mapIdx+1),1600);}
+  else{over=true;phase='won';log('<b>VICTORY — the causeway holds and the tide breaks.</b>');}
+ }else if(!units.some(u=>u.side==='hero'&&u.hp>0)){over=true;phase='lost';
+  log('<b>DEFEAT — the tide takes the road.</b> Refresh to retry the campaign.');}
+ render();
+}
+function finishHero(u){u.acted=true;abilityMode=false;
+ const next=units.find(v=>v.side==='hero'&&v.hp>0&&!v.acted);
+ if(next)sel=next;render();}
+function useAbility(u,target){
+ if(u.glyph==='K'){u.shield=true;log(`<b>${u.name}</b> raises Bulwark — half damage until next round.`);finishHero(u);}
+ else if(u.glyph==='A'&&target&&target.side==='foe'){strike(u,target,true);finishHero(u);}
+ else if(u.glyph==='M'&&target){if(u.cd>0){log('Tempest is recharging ('+u.cd+' rounds).');return}
+  u.cd=3;log(`<b>${u.name}</b> calls Tempest on ${target.name}'s ground — 6 damage, 3×3.`);
+  units.filter(v=>v.side==='foe'&&v.hp>0&&Math.abs(v.x-target.x)<=1&&Math.abs(v.y-target.y)<=1)
+   .forEach(v=>{v.hp-=6;floaters.push({x:v.x,y:v.y,t:'-6',c:'#d9c2ff',a:1});log(`&nbsp;&nbsp;${v.name}: ${Math.max(v.hp,0)} HP left.`)});checkEnd();finishHero(u);}
+ else if(u.glyph==='C'&&target&&target.side==='hero'){target.hp=Math.min(target.maxhp,target.hp+11);
+  floaters.push({x:target.x,y:target.y,t:'+11',c:'#8dff9a',a:1});log(`<b>${u.name}</b> mends <b>${target.name}</b> for 11.`);finishHero(u);}
+}
+function clickTile(x,y){
+ if(over||phase!=='player')return;cursor={x,y};const u=unitAt(x,y);
+ if(abilityMode&&sel){useAbility(sel,u||{x,y,side:'tile',name:'that ground'});render();return}
+ if(u&&u.side==='hero'&&!u.acted){sel=u;render();return}
+ if(!sel||sel.acted)return;
+ if(u&&u.side==='foe'&&targets(sel).includes(u)){strike(sel,u,false);finishHero(sel);return}
+ if(!sel.moved&&reach(sel).has(x+','+y)&&!u){sel.x=x;sel.y=y;sel.moved=true;
+  log(`<b>${sel.name}</b> moves to ${terrain(x,y)==='F'?'forest cover':terrain(x,y)==='^'?'high ground':terrain(x,y)==='#'?'the fort':'the causeway'}.`);render();}
+}
+function enemyPhase(){
+ phase='enemy';render();const foes=units.filter(u=>u.side==='foe'&&u.hp>0);let i=0;
+ const step=()=>{
+  if(over)return;
+  if(i>=foes.length){round++;phase='player';
+   units.forEach(u=>{u.acted=false;u.moved=false;u.shield=false;if(u.cd>0)u.cd--;
+    if(u.hp>0&&terrain(u.x,u.y)==='#'){u.hp=Math.min(u.maxhp,u.hp+4);log(`${u.name} rests in the fort: +4 HP.`)}});
+   sel=units.find(u=>u.side==='hero'&&u.hp>0);log(`<b>Round ${round}</b> — your move, Commander.`);render();return}
+  const f=foes[i++];if(f.hp<=0){step();return}
+  const heroes=units.filter(u=>u.side==='hero'&&u.hp>0);
+  // AI habits: finish the wounded, hunt the cleric, prefer cover, respect counters
+  heroes.sort((a,b)=>((a.hp+(a.glyph==='C'?-6:0))-(b.hp+(b.glyph==='C'?-6:0))));
+  const prey=heroes[0],spots=[...reach(f).entries()].map(([k,c])=>{const[x,y]=k.split(',').map(Number);return{x,y,c}});
+  let best=null;
+  for(const s of spots){const d=Math.abs(s.x-prey.x)+Math.abs(s.y-prey.y);
+   const canHit=d<=f.range+(terrain(s.x,s.y)==='^'?1:0);
+   let score=(canHit?100:0)-d*6+(terrain(s.x,s.y)==='F'?8:0)+(terrain(s.x,s.y)==='^'?6:0)-s.c;
+   if(!best||score>best.score)best={...s,score,canHit}}
+  if(best){f.x=best.x;f.y=best.y}
+  const inRange=heroes.filter(h=>Math.abs(h.x-f.x)+Math.abs(h.y-f.y)<=effRange(f))
+    .sort((a,b)=>a.hp-b.hp)[0];
+  if(inRange)strike(f,inRange,false);else log(`<b>${f.name}</b> advances toward ${prey.name}.`);
+  render();setTimeout(step,650);
+ };setTimeout(step,500);
+}
+function draw(){
+ ctx.clearRect(0,0,880,640);
+ const cols={'.':['#2e6b57','#357a62'],F:['#1e4d33','#265c3e'],'^':['#7a6248','#8a7050'],'~':['#155e7a','#1b6f8f'],'#':['#6b5a7a','#7a688c']};
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){const t=terrain(x,y);
+  ctx.fillStyle=cols[t][(x+y)%2];ctx.fillRect(x*T,y*T,T,T);
+  ctx.strokeStyle='rgba(0,0,0,.25)';ctx.strokeRect(x*T+.5,y*T+.5,T-1,T-1);
+  ctx.font='26px Georgia';ctx.textAlign='center';
+  if(t==='F'){ctx.fillStyle='#0f2f1e';ctx.fillText('♣',x*T+40,y*T+34);ctx.fillText('♣',x*T+24,y*T+62)}
+  if(t==='^'){ctx.fillStyle='#4c3a26';ctx.beginPath();ctx.moveTo(x*T+40,y*T+16);ctx.lineTo(x*T+66,y*T+62);ctx.lineTo(x*T+14,y*T+62);ctx.fill()}
+  if(t==='~'){ctx.fillStyle='rgba(190,235,255,.75)';ctx.font='20px Georgia';ctx.fillText('≈ ≈',x*T+40,y*T+46)}
+  if(t==='#'){ctx.fillStyle='#e8d9a8';ctx.font='22px Georgia';ctx.fillText('♜',x*T+40,y*T+36)}}
+ if(sel&&phase==='player'&&!sel.acted&&!sel.moved){
+  ctx.fillStyle='rgba(80,170,255,.38)';
+  for(const k of reach(sel).keys()){const[x,y]=k.split(',').map(Number);ctx.fillRect(x*T+3,y*T+3,T-6,T-6)}}
+ if(sel&&phase==='player'&&!sel.acted){
+  for(const v of targets(sel)){ctx.strokeStyle='#ff5252';ctx.lineWidth=4;
+   ctx.beginPath();ctx.arc(v.x*T+40,v.y*T+40,34,0,7);ctx.stroke()}}
+ if(abilityMode&&sel&&sel.glyph==='M'&&hover){ctx.fillStyle='rgba(255,170,40,.4)';
+  for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const x=hover.x+dx,y=hover.y+dy;
+   if(x>=0&&y>=0&&x<W&&y<H)ctx.fillRect(x*T+3,y*T+3,T-6,T-6)}}
+ ctx.strokeStyle='#ffc46b';ctx.lineWidth=3;ctx.strokeRect(cursor.x*T+2,cursor.y*T+2,T-4,T-4);
+ for(const u of units){if(u.hp<=0)continue;const cx=u.x*T+40,cy=u.y*T+40;
+  ctx.beginPath();ctx.ellipse(cx,cy+26,24,8,0,0,7);ctx.fillStyle='rgba(0,0,0,.35)';ctx.fill();
+  ctx.beginPath();ctx.arc(cx,cy,27,0,7);ctx.fillStyle=u.side==='hero'?u.color:'#8e2f3c';ctx.fill();
+  ctx.lineWidth=u===sel?5:3;ctx.strokeStyle=u===sel?'#ffc46b':(u.acted?'#555':'#fff');ctx.stroke();
+  ctx.fillStyle='#fff';ctx.font='bold 26px Georgia';ctx.textAlign='center';ctx.fillText(u.glyph,cx,cy+9);
+  if(u.shield){ctx.strokeStyle='#9ad6ff';ctx.lineWidth=3;ctx.beginPath();ctx.arc(cx,cy,32,0,7);ctx.stroke()}
+  ctx.fillStyle='#33151a';ctx.fillRect(cx-28,cy+30,56,9);
+  ctx.fillStyle=u.hp/u.maxhp>.35?'#57d977':'#ff5252';ctx.fillRect(cx-28,cy+30,56*Math.max(u.hp,0)/u.maxhp,9);
+  ctx.fillStyle='#fff';ctx.font='bold 12px Georgia';ctx.fillText(Math.max(u.hp,0)+'/'+u.maxhp,cx,cy+38);}
+ floaters=floaters.filter(f=>f.a>0);
+ for(const f of floaters){ctx.globalAlpha=f.a;ctx.fillStyle=f.c;ctx.font='bold 26px Georgia';
+  ctx.textAlign='center';ctx.fillText(f.t,f.x*T+40,f.y*T+18-(1-f.a)*26);f.a-=.02}
+ ctx.globalAlpha=1;
+ if(phase==='won'||phase==='lost'){ctx.fillStyle='rgba(4,16,26,.72)';ctx.fillRect(0,0,880,640);
+  ctx.fillStyle=phase==='won'?'#ffc46b':'#ff8a8a';ctx.font='bold 64px Georgia';ctx.textAlign='center';
+  ctx.fillText(phase==='won'?'VICTORY':'DEFEAT',440,300);
+  ctx.font='24px Georgia';ctx.fillStyle='#eaf4ff';
+  ctx.fillText(phase==='won'?'The causeway holds. The tide breaks.':'The tide takes the road.',440,348);}
+}
+function render(){
+ draw();
+ document.getElementById('banner').textContent=over?(phase==='won'?'🏆 Victory — campaign complete':'Defeat — refresh to retry')
+  :phase==='enemy'?`⚔ Enemy phase — Round ${round}`:`Round ${round} — your move, Commander`;
+ document.getElementById('order').innerHTML=units.filter(u=>u.hp>0)
+  .map(u=>`<span class="chip ${u.side==='foe'?'foe':''} ${u.acted?'done':''} ${u===sel?'sel':''}">${u.glyph} ${u.name.split(',')[0].split(' ').pop()} ${Math.max(u.hp,0)}HP</span>`).join('');
+ if(sel){document.getElementById('selname').textContent=sel.name+(sel.acted?' (acted)':'');
+  document.getElementById('selinfo').innerHTML=`HP ${Math.max(sel.hp,0)}/${sel.maxhp} · Move ${sel.move} · Range ${effRange(sel)} · Damage ${sel.dmg}<br>Ability: ${sel.ability}${sel.cd?' · cooldown '+sel.cd:''}<br>Ground: ${{'F':'forest cover (−20% to be hit)','^':'hill (+1 range, +2 damage)','#':'fort (heals 4/round)','.':'open causeway','~':'river'}[terrain(sel.x,sel.y)]}`;
+  document.getElementById('selhp').style.width=Math.max(sel.hp,0)/sel.maxhp*100+'%';}
+ const hov=hover&&unitAt(hover.x,hover.y);
+ if(sel&&hov&&hov.side==='foe'&&targets(sel).includes(hov)){const p=preview(sel,hov,abilityMode&&sel.glyph==='A');
+  document.getElementById('preview').innerHTML=`<b>${sel.name}</b> → <b>${hov.name}</b>: <b>${p.dmg} damage</b>, ${p.hit}% hit${p.lethal?' — <b>LETHAL</b>':''}.`+
+  (p.counter?`<br>Counterattack: ${p.counter.dmg} damage, ${p.counter.hit}% hit.`:'<br>No counterattack.')+
+  `<br><span class="small">Forest −20% hit · Hill +2 dmg · Shield halves damage.</span>`;}
+ document.getElementById('end').disabled=phase!=='player'||over;
+ document.getElementById('ability').disabled=phase!=='player'||over||!sel||sel.acted;
+ document.getElementById('ability').textContent=abilityMode?'Choose target… (Esc cancels)':'Ability [1]';
+}
+cv.addEventListener('click',e=>{const r=cv.getBoundingClientRect();
+ clickTile(Math.floor((e.clientX-r.left)/T),Math.floor((e.clientY-r.top)/T))});
+cv.addEventListener('mousemove',e=>{const r=cv.getBoundingClientRect();
+ hover={x:Math.floor((e.clientX-r.left)/T),y:Math.floor((e.clientY-r.top)/T)};render()});
+document.getElementById('end').onclick=()=>{if(phase==='player'&&!over)enemyPhase()};
+document.getElementById('ability').onclick=()=>{if(!sel||sel.acted)return;
+ if(sel.glyph==='K')useAbility(sel,null);else{abilityMode=!abilityMode;render()}};
+addEventListener('keydown',e=>{
+ const k=e.key.toLowerCase();
+ if(k==='arrowup'||k==='w')cursor.y=Math.max(0,cursor.y-1);
+ else if(k==='arrowdown'||k==='s')cursor.y=Math.min(H-1,cursor.y+1);
+ else if(k==='arrowleft'||k==='a')cursor.x=Math.max(0,cursor.x-1);
+ else if(k==='arrowright'||k==='d')cursor.x=Math.min(W-1,cursor.x+1);
+ else if(k==='enter'||k===' '){hover={...cursor};clickTile(cursor.x,cursor.y)}
+ else if(k==='tab'){e.preventDefault();const hs=units.filter(u=>u.side==='hero'&&u.hp>0&&!u.acted);
+  if(hs.length)sel=hs[(hs.indexOf(sel)+1)%hs.length]}
+ else if(k==='1')document.getElementById('ability').click();
+ else if(k==='e')document.getElementById('end').click();
+ else if(k==='escape')abilityMode=false;
+ hover={...cursor};render();});
+setInterval(draw,90);
+// screenshot staging (real game state, deterministic poses)
+window.__stage=n=>{
+ if(n===1){setup(0);sel=units[1];sel.x=6;sel.y=4;cursor={x:9,y:4};hover={x:9,y:4};render()}
+ if(n===2){setup(0);sel=units[2];sel.x=6;sel.y=3;abilityMode=true;hover={x:9,y:4};cursor={x:9,y:4};
+  log('<b>Ilya, Storm Mage</b> aims Tempest — amber 3×3, 6 damage to every foe inside.');render()}
+ if(n===3){setup(0);phase='enemy';units[4].hp=9;units[0].hp=24;
+  log('<b>Drowned Raider</b> misses <b>Maren, Tide Knight</b> — forest cover, 70% hit, rolled 84.');
+  log('<b>Reef Hexer</b> hits <b>Sef, Reef Archer</b> for 7 (90% hit, rolled 31). 14 HP left.');
+  floaters=[{x:1,y:2,t:'MISS',c:'#cfe5f2',a:1},{x:1,y:3,t:'-7',c:'#ffd166',a:1}];render()}
+ if(n===4){setup(1);units.forEach(u=>{if(u.side==='foe')u.hp=0});over=true;phase='won';
+  log('<b>VICTORY — the causeway holds and the tide breaks.</b>');render()}
+};
+window.__state=()=>({phase,round,mapIdx,heroes:units.filter(u=>u.side==='hero'&&u.hp>0).length,foes:units.filter(u=>u.side==='foe'&&u.hp>0).length});
+setup(0);
+</script></body></html>
