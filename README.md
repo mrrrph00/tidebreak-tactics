@@ -17,6 +17,8 @@ takes the road.
 - **Damage preview before you commit** — hover an enemy for exact damage,
   hit chance, lethal check, and the counterattack you would take. Every
   miss is explained in the battle log ("forest cover, 70% hit, rolled 84").
+- **Flanking and danger zone** — strike from opposite an ally for +3 damage and +10% hit; every tile the enemy can reach and hit next phase is tinted red, so positioning is a visible decision.
+- **Hand-drawn unit sprites** — hooded heroes and foes with class weapons (shield, bow, staff orb, lantern), pine forests, animated river waves, lantern-lit forts, name plates and HP bars.
 - **Abilities that combine** — Knight Bulwark (half damage), Archer Piercing
   Shot (ignores cover), Mage Tempest (6 dmg AoE, cooldown 3), Cleric Mend
   (heal 11).
